@@ -1,0 +1,49 @@
+# Core AI Framework
+langchain>=0.1.0
+langchain-openai>=0.0.5
+langgraph>=0.0.28
+openai>=1.12.0
+
+# Vector Store & Embeddings
+chromadb>=0.4.22
+sentence-transformers>=2.3.1
+
+# Web Framework
+streamlit>=1.31.0
+fastapi>=0.109.0
+uvicorn>=0.27.0
+
+# Data Processing
+pandas>=2.2.0
+numpy>=1.26.0
+pydantic>=2.6.0
+pydantic-settings>=2.1.0
+
+# API Clients
+requests>=2.31.0
+httpx>=0.26.0
+python-dotenv>=1.0.0
+
+# Visualization
+plotly>=5.18.0
+graphviz>=0.20.1
+
+# Utilities
+pyyaml>=6.0.1
+python-dateutil>=2.8.2
+tenacity>=8.2.3
+
+# Development & Testing (optional)
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+black>=24.1.0
+flake8>=7.0.0
+
+# Optional: Alternative LLM Providers
+# anthropic>=0.18.0
+# cohere>=4.47.0
+
+# Optional: Advanced Features
+# tavily-python>=0.3.0  # Better web search
+# langchain-google-genai>=0.0.6  # Google AI
+
