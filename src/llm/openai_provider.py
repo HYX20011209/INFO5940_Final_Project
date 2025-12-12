@@ -3,7 +3,7 @@ OpenAI LLM Provider implementation.
 """
 
 import json
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, AsyncIterator
 from openai import AsyncOpenAI
 
 from .base import BaseLLMProvider
@@ -134,5 +134,39 @@ class OpenAIProvider(BaseLLMProvider):
         
         except Exception as e:
             logger.error(f"OpenAI API error with tools: {e}")
+            raise
+
+    async def generate_stream(
+        self,
+        prompt: str,
+        system_message: Optional[str] = None,
+        history: Optional[List[Dict[str, str]]] = None,
+        **kwargs
+    ) -> AsyncIterator[str]:
+        """
+        Stream response content deltas using OpenAI streaming.
+        Yields incremental text chunks.
+        """
+        messages = self.format_messages(prompt, system_message, history)
+
+        try:
+            stream = await self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=kwargs.get("temperature", self.temperature),
+                max_tokens=kwargs.get("max_tokens", self.max_tokens),
+                stream=True,
+            )
+
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                text = getattr(delta, "content", None) or ""
+                if text:
+                    yield text
+
+        except Exception as e:
+            logger.error(f"OpenAI API error (stream): {e}")
             raise
 

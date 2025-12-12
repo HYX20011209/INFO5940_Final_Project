@@ -3,7 +3,7 @@ Synthesizer Agent - Responsible for integrating results and generating final out
 """
 
 import json
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Callable
 from datetime import datetime
 
 from .base import BaseAgent, AgentRole, Task
@@ -63,12 +63,16 @@ When synthesizing results, you should:
             collected_data = task.parameters.get("collected_data", [])
             original_objective = task.parameters.get("objective", task.description)
             revision_feedback = task.parameters.get("revision_feedback")
+            stream_callback = task.parameters.get("stream_callback")
+            stream_reset_callback = task.parameters.get("stream_reset_callback")
             
             # Generate synthesized output
             result = await self._synthesize_output(
                 objective=original_objective,
                 data=collected_data,
-                revision_feedback=revision_feedback
+                revision_feedback=revision_feedback,
+                stream_callback=stream_callback,
+                stream_reset_callback=stream_reset_callback
             )
             
             self.log_task_complete(task)
@@ -85,7 +89,9 @@ When synthesizing results, you should:
         self,
         objective: str,
         data: List[Dict[str, Any]],
-        revision_feedback: Any = None
+        revision_feedback: Any = None,
+        stream_callback: Optional[Callable[[str], None]] = None,
+        stream_reset_callback: Optional[Callable[[], None]] = None
     ) -> Dict[str, Any]:
         """
         Synthesize collected data into final output.
@@ -100,8 +106,27 @@ When synthesizing results, you should:
         # Build synthesis prompt
         prompt = self._build_synthesis_prompt(objective, data, revision_feedback=revision_feedback)
         
-        # Generate synthesis
-        synthesis = await self.generate_response(prompt, use_history=False)
+        # Generate synthesis (stream if callback provided)
+        if stream_callback:
+            if stream_reset_callback:
+                try:
+                    stream_reset_callback()
+                except Exception:
+                    pass
+
+            chunks: List[str] = []
+            async for delta in self.llm_provider.generate_stream(
+                prompt=prompt,
+                system_message=self.system_prompt,
+            ):
+                chunks.append(delta)
+                try:
+                    stream_callback(delta)
+                except Exception:
+                    pass
+            synthesis = "".join(chunks)
+        else:
+            synthesis = await self.generate_response(prompt, use_history=False)
         
         # Extract sources
         sources = self._extract_sources(data)

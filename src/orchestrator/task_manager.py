@@ -3,7 +3,7 @@ Task Manager - Orchestrates multi-agent task execution.
 """
 
 import asyncio
-from typing import Dict, Any, List, Optional, Set, Tuple
+from typing import Dict, Any, List, Optional, Set, Tuple, Callable
 from datetime import datetime
 
 from ..agents import PlannerAgent, ResearcherAgent, SynthesizerAgent, CriticAgent
@@ -68,7 +68,13 @@ class TaskManager:
         
         logger.info(f"Registered {len(tool_registry.list_tools())} tools")
     
-    async def execute_task(self, user_request: str) -> Dict[str, Any]:
+    async def execute_task(
+        self,
+        user_request: str,
+        event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        stream_callback: Optional[Callable[[str], None]] = None,
+        stream_reset_callback: Optional[Callable[[], None]] = None,
+    ) -> Dict[str, Any]:
         """
         Execute a complete task from user request to final output.
         
@@ -80,6 +86,9 @@ class TaskManager:
         """
         start_time = datetime.now()
         logger.info(f"Starting task execution: {user_request[:50]}...")
+
+        # Callbacks are per-execution (TaskManager is cached in Streamlit)
+        self._event_callback = event_callback
         
         try:
             # Phase 1: Planning
@@ -101,7 +110,9 @@ class TaskManager:
             logger.info("Phase 3: Synthesis")
             final_result = await self._synthesis_phase(
                 plan_result,
-                research_results
+                research_results,
+                stream_callback=stream_callback,
+                stream_reset_callback=stream_reset_callback
             )
 
             critique_result = None
@@ -141,7 +152,9 @@ class TaskManager:
                     revised = await self._synthesis_phase(
                         plan_result,
                         current_research_results,
-                        revision_feedback=critique_result
+                        revision_feedback=critique_result,
+                        stream_callback=stream_callback,
+                        stream_reset_callback=stream_reset_callback
                     )
                     revisions.append({
                         "iteration": revision_count,
@@ -199,6 +212,8 @@ class TaskManager:
                 "error": str(e),
                 "execution_log": self.execution_log
             }
+        finally:
+            self._event_callback = None
     
     async def _planning_phase(self, user_request: str) -> Dict[str, Any]:
         """
@@ -330,7 +345,9 @@ class TaskManager:
         self,
         plan_result: Dict[str, Any],
         research_results: List[Dict[str, Any]],
-        revision_feedback: Optional[Dict[str, Any]] = None
+        revision_feedback: Optional[Dict[str, Any]] = None,
+        stream_callback: Optional[Callable[[str], None]] = None,
+        stream_reset_callback: Optional[Callable[[], None]] = None
     ) -> Dict[str, Any]:
         """
         Execute the synthesis phase.
@@ -349,7 +366,9 @@ class TaskManager:
             parameters={
                 "objective": plan_result.get("objective", ""),
                 "collected_data": research_results,
-                "revision_feedback": revision_feedback
+                "revision_feedback": revision_feedback,
+                "stream_callback": stream_callback,
+                "stream_reset_callback": stream_reset_callback,
             },
             status="in_progress"
         )
@@ -437,11 +456,19 @@ class TaskManager:
     
     def _log_event(self, event_type: str, data: Dict[str, Any]) -> None:
         """Log an execution event."""
-        self.execution_log.append({
+        event = {
             "timestamp": datetime.now().isoformat(),
             "event": event_type,
             "data": data
-        })
+        }
+        self.execution_log.append(event)
+
+        cb = getattr(self, "_event_callback", None)
+        if cb:
+            try:
+                cb(event)
+            except Exception:
+                pass
     
     def get_execution_summary(self) -> str:
         """

@@ -5,15 +5,18 @@ Streamlit web interface for the Multi-Agent Task Planner.
 import asyncio
 import sys
 from pathlib import Path
+import json
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import streamlit as st
 from datetime import datetime
+import pydeck as pdk
 
 from src.orchestrator import TaskManager
 from src.utils import settings
+from src.ui.visualizer import create_complete_visualization
 
 # Page configuration
 st.set_page_config(
@@ -207,23 +210,78 @@ def main():
         # Initialize task manager
         task_manager = get_task_manager()
         
-        # Progress indicator
+        # Progress + streaming placeholders
         progress_placeholder = st.empty()
         status_placeholder = st.empty()
-        
+        stream_placeholder = st.empty()
+        final_output_placeholder = st.empty()
+
+        # Streaming buffer in session state
+        if "stream_text" not in st.session_state:
+            st.session_state["stream_text"] = ""
+        if "plan_subtasks_count" not in st.session_state:
+            st.session_state["plan_subtasks_count"] = 0
+        if "research_completed" not in st.session_state:
+            st.session_state["research_completed"] = 0
+
         with progress_placeholder.container():
-            st.info("🔄 Executing task... This may take 20-30 seconds.")
+            st.info("🔄 Executing task... (streaming enabled)")
         
         try:
             # Create progress bar
             progress_bar = status_placeholder.progress(0)
+
+            def stream_reset():
+                st.session_state["stream_text"] = ""
+                stream_placeholder.markdown("## 🧵 Streaming Output\n\n*(generating...)*")
+
+            def stream_cb(delta: str):
+                st.session_state["stream_text"] += delta
+                stream_placeholder.markdown("## 🧵 Streaming Output\n\n" + st.session_state["stream_text"])
+
+            def event_cb(event: dict):
+                et = event.get("event")
+                data = event.get("data", {}) or {}
+
+                # Rough progress model
+                if et == "planning_start":
+                    progress_bar.progress(5)
+                elif et == "planning_complete":
+                    st.session_state["plan_subtasks_count"] = int(data.get("subtasks_count", 0) or 0)
+                    st.session_state["research_completed"] = 0
+                    progress_bar.progress(20)
+                elif et == "research_complete":
+                    st.session_state["research_completed"] += 1
+                    total = max(1, st.session_state.get("plan_subtasks_count", 1))
+                    # 20% -> 70%
+                    pct = 20 + int(50 * (st.session_state["research_completed"] / total))
+                    progress_bar.progress(min(70, pct))
+                elif et == "synthesis_start":
+                    progress_bar.progress(75)
+                    stream_reset()
+                elif et == "synthesis_complete":
+                    progress_bar.progress(85)
+                elif et == "critique_start":
+                    progress_bar.progress(90)
+                elif et == "critique_complete":
+                    progress_bar.progress(95)
+                elif et == "revision_research_start":
+                    progress_bar.progress(92)
+                elif et == "revision_research_complete":
+                    progress_bar.progress(94)
             
             # Execute task
             async def run_task():
-                return await task_manager.execute_task(user_input)
+                return await task_manager.execute_task(
+                    user_input,
+                    event_callback=event_cb,
+                    stream_callback=stream_cb,
+                    stream_reset_callback=stream_reset,
+                )
             
             # Run async task
             result = asyncio.run(run_task())
+            progress_bar.progress(100)
             
             # Clear progress
             progress_placeholder.empty()
@@ -236,7 +294,34 @@ def main():
                 # Main output
                 st.markdown("---")
                 st.markdown("## 📋 Final Output")
-                st.markdown(result.get("final_output", "No output generated"))
+                final_output_placeholder.markdown(result.get("final_output", "No output generated"))
+
+                # Exports
+                st.markdown("---")
+                st.markdown("### ⬇️ Export")
+                final_md = result.get("final_output", "")
+                st.download_button(
+                    "Download final_output.md",
+                    data=final_md.encode("utf-8"),
+                    file_name="final_output.md",
+                    mime="text/markdown",
+                    use_container_width=True,
+                )
+                st.download_button(
+                    "Download result.json",
+                    data=json.dumps(result, indent=2, ensure_ascii=False).encode("utf-8"),
+                    file_name="result.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+                viz_md = create_complete_visualization(result)
+                st.download_button(
+                    "Download visualization_report.md",
+                    data=viz_md.encode("utf-8"),
+                    file_name="visualization_report.md",
+                    mime="text/markdown",
+                    use_container_width=True,
+                )
                 
                 # Sources
                 sources = result.get("sources", [])
@@ -245,6 +330,45 @@ def main():
                     st.markdown("### 📚 Information Sources")
                     for source in sources:
                         st.markdown(f"- {source}")
+
+                # Map visualization (if directions polyline present)
+                directions_polylines = []
+                for rr in result.get("research_results", []) or []:
+                    for tc in rr.get("tool_calls", []) or []:
+                        if tc.get("tool") == "get_directions":
+                            tr = (tc.get("result") or {})
+                            if tr.get("success") and tr.get("polyline"):
+                                directions_polylines.append(tr.get("polyline"))
+
+                if directions_polylines:
+                    st.markdown("---")
+                    st.markdown("## 🗺️ Route Map")
+
+                    from src.ui.polyline import decode_polyline
+
+                    coords = decode_polyline(directions_polylines[0])
+                    if coords:
+                        # pydeck expects [lon, lat]
+                        path = [[lng, lat] for (lat, lng) in coords]
+                        center = path[len(path) // 2]
+
+                        layer = pdk.Layer(
+                            "PathLayer",
+                            data=[{"path": path}],
+                            get_path="path",
+                            get_width=6,
+                            get_color=[30, 136, 229],
+                            width_min_pixels=2,
+                        )
+                        view_state = pdk.ViewState(
+                            longitude=center[0],
+                            latitude=center[1],
+                            zoom=12,
+                            pitch=0,
+                        )
+                        st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view_state))
+                    else:
+                        st.info("Directions polyline present but failed to decode.")
                 
                 # Additional information
                 st.markdown("---")
