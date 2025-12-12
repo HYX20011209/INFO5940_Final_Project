@@ -50,7 +50,12 @@ When given a research task, you should:
 - Organize and summarize the findings
 - Provide clear citations and data provenance
 
-You have access to various tools. Always use tools when applicable rather than making up information."""
+You have access to various tools. Always use tools when applicable rather than making up information.
+
+Critical scope rule:
+- If task parameters include 'location_scope' or 'location', you MUST keep all web searches strictly within that scope.
+- Every web_search query MUST include the scope string (append it if needed).
+- Never switch destinations (e.g., don't search Italy/Louvre when planning Florida)."""
     
     async def process(self, task: Task) -> Dict[str, Any]:
         """
@@ -112,6 +117,9 @@ You have access to various tools. Always use tools when applicable rather than m
         
         findings = []
         tool_results = []
+        location_scope = ""
+        if isinstance(task.parameters, dict):
+            location_scope = (task.parameters.get("location_scope") or task.parameters.get("location") or "").strip()
         
         # Execute tool calls if any
         if llm_response.get("tool_calls"):
@@ -119,13 +127,22 @@ You have access to various tools. Always use tools when applicable rather than m
                 tool_name = tool_call["name"]
                 tool_args = tool_call["arguments"]
                 
+                # Enforce scope in web_search queries to prevent drift
+                if tool_name == "web_search" and isinstance(tool_args, dict):
+                    q = str(tool_args.get("query") or "").strip()
+                    if location_scope and location_scope.lower() not in q.lower():
+                        tool_args["query"] = f"{q} {location_scope}".strip()
+
                 logger.info(f"Executing tool: {tool_name} with args: {tool_args}")
                 
                 # Execute the tool
-                tool_result = await self.tool_registry.execute_tool(
-                    tool_name,
-                    **tool_args
-                )
+                try:
+                    tool_result = await self.tool_registry.execute_tool(
+                        tool_name,
+                        **tool_args
+                    )
+                except Exception as e:
+                    tool_result = {"success": False, "error": str(e)}
                 
                 tool_results.append({
                     "tool": tool_name,

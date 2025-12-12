@@ -68,6 +68,16 @@ class GoogleMapsDirectionsTool(BaseTool):
             ),
         }
 
+    def validate_parameters(self, **kwargs) -> bool:
+        """Stricter validation: required strings must be non-empty."""
+        origin = kwargs.get("origin")
+        destination = kwargs.get("destination")
+        if not (isinstance(origin, str) and origin.strip()):
+            return False
+        if not (isinstance(destination, str) and destination.strip()):
+            return False
+        return True
+
     async def execute(self, **kwargs) -> Dict[str, Any]:
         origin = kwargs.get("origin")
         destination = kwargs.get("destination")
