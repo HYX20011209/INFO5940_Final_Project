@@ -185,6 +185,8 @@ Consider what information needs to be gathered, what tools might be needed, and 
                 description=subtask_def.get("description", ""),
                 type=subtask_def.get("type", "general"),
                 parameters=subtask_def.get("parameters", {}),
+                depends_on=subtask_def.get("depends_on", []) or [],
+                priority=int(subtask_def.get("priority", 1) or 1),
                 parent_id=parent_id,
                 status="pending"
             )

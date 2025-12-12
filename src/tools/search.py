@@ -11,18 +11,22 @@ from ..utils import settings, get_logger
 
 logger = get_logger(__name__)
 
+_UNSET = object()
+
 
 class SearchTool(BaseTool):
     """Tool for performing web searches."""
     
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] | object = _UNSET):
         """
         Initialize search tool.
         
         Args:
             api_key: SerpAPI key (optional)
         """
-        self.api_key = api_key or settings.serpapi_key
+        # If api_key is omitted, fall back to settings.
+        # If api_key is explicitly None, force mock behavior.
+        self.api_key = settings.serpapi_key if api_key is _UNSET else api_key
     
     @property
     def name(self) -> str:

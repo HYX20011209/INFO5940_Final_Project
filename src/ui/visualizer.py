@@ -272,6 +272,23 @@ def create_complete_visualization(result: Dict[str, Any]) -> str:
     # Agent flow
     sections.append("## 🔄 Agent Collaboration Flow\n")
     sections.append(viz.create_agent_flow_diagram(execution_log))
+
+    # Critic (optional)
+    critique = result.get("critique")
+    revisions = result.get("revisions", [])
+    if critique or revisions:
+        sections.append("\n---\n")
+        sections.append("## 🧐 Critic Report\n")
+        if critique:
+            sections.append("### Latest Critique\n")
+            sections.append("```json")
+            sections.append(json.dumps(critique, indent=2))
+            sections.append("```")
+        if revisions:
+            sections.append("\n### Revisions\n")
+            sections.append("```json")
+            sections.append(json.dumps(revisions, indent=2))
+            sections.append("```")
     
     return "\n".join(sections)
 

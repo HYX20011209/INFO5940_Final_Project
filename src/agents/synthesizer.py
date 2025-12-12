@@ -62,11 +62,13 @@ When synthesizing results, you should:
             # Extract collected data
             collected_data = task.parameters.get("collected_data", [])
             original_objective = task.parameters.get("objective", task.description)
+            revision_feedback = task.parameters.get("revision_feedback")
             
             # Generate synthesized output
             result = await self._synthesize_output(
                 objective=original_objective,
-                data=collected_data
+                data=collected_data,
+                revision_feedback=revision_feedback
             )
             
             self.log_task_complete(task)
@@ -82,7 +84,8 @@ When synthesizing results, you should:
     async def _synthesize_output(
         self,
         objective: str,
-        data: List[Dict[str, Any]]
+        data: List[Dict[str, Any]],
+        revision_feedback: Any = None
     ) -> Dict[str, Any]:
         """
         Synthesize collected data into final output.
@@ -95,7 +98,7 @@ When synthesizing results, you should:
             Synthesized result
         """
         # Build synthesis prompt
-        prompt = self._build_synthesis_prompt(objective, data)
+        prompt = self._build_synthesis_prompt(objective, data, revision_feedback=revision_feedback)
         
         # Generate synthesis
         synthesis = await self.generate_response(prompt, use_history=False)
@@ -118,11 +121,19 @@ When synthesizing results, you should:
     def _build_synthesis_prompt(
         self,
         objective: str,
-        data: List[Dict[str, Any]]
+        data: List[Dict[str, Any]],
+        revision_feedback: Any = None
     ) -> str:
         """Build the synthesis prompt."""
         # Format the collected data
         data_text = self._format_data_for_prompt(data)
+
+        revision_text = ""
+        if revision_feedback:
+            try:
+                revision_text = "\n\nREVISION FEEDBACK (from Critic):\n" + json.dumps(revision_feedback, indent=2)
+            except Exception:
+                revision_text = f"\n\nREVISION FEEDBACK (from Critic):\n{revision_feedback}"
         
         prompt = f"""Please synthesize the following information into a comprehensive, well-structured response:
 
@@ -131,13 +142,19 @@ OBJECTIVE:
 
 COLLECTED DATA:
 {data_text}
+{revision_text}
 
 Create a complete, actionable response that:
 1. Directly addresses the objective
 2. Integrates all relevant information
 3. Is well-organized and easy to read
-4. Includes specific details (dates, numbers, names, etc.)
+4. Includes specific details (dates, numbers, names, addresses, prices) when available
 5. Cites sources appropriately
+
+Important quality constraints:
+- Avoid placeholders like "[Provide estimated cost]". If exact numbers are unavailable, provide reasonable ranges and clearly state assumptions.
+- Prefer tool/RAG-derived facts over generic statements.
+- If information is uncertain, label it as an estimate and suggest how to verify.
 
 Format your response with clear sections and use markdown formatting (headers, bullet points, tables) where appropriate."""
         

@@ -194,6 +194,7 @@ def main():
             show_plan = st.checkbox("Show detailed plan", value=True)
         with col2:
             show_research = st.checkbox("Show research results", value=False)
+            show_critique = st.checkbox("Show critic report", value=True)
             show_raw = st.checkbox("Show raw data", value=False)
     
     # Execute button
@@ -258,6 +259,8 @@ def main():
                     tab_names.append("📝 Execution Log")
                 if show_research:
                     tab_names.append("🔍 Research Results")
+                if show_critique:
+                    tab_names.append("🧐 Critique")
                 if show_raw:
                     tab_names.append("💾 Raw Data")
                 
@@ -279,6 +282,20 @@ def main():
                     if show_research:
                         with tabs[tab_idx]:
                             st.json(result.get("research_results", []))
+                        tab_idx += 1
+
+                    if show_critique:
+                        with tabs[tab_idx]:
+                            critique = result.get("critique")
+                            revisions = result.get("revisions", [])
+                            if critique:
+                                st.subheader("Critic Result")
+                                st.json(critique)
+                            else:
+                                st.info("No critic report available (enable_critic_agent may be off).")
+                            if revisions:
+                                st.subheader("Revisions")
+                                st.json(revisions)
                         tab_idx += 1
                     
                     if show_raw:
