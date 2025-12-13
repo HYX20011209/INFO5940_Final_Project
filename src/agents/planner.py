@@ -41,7 +41,18 @@ When given a task, you should:
 - Identify the main objective
 - Extract key parameters (time, location, budget, preferences, etc.)
 - Create a structured plan with subtasks
-- Assign each subtask a type (research, calculation, synthesis, etc.)
+- Assign each subtask a type (research, calculation, routing, synthesis, etc.)
+
+Routing requirement (IMPORTANT):
+- If the user mentions commuting/routes/directions/transportation or asks to "provide important map routes",
+  you MUST create 3-6 routing subtasks using the tool get_directions.
+- Each routing subtask MUST include parameters: origin, destination, mode (driving|transit|walking), and optionally language.
+- Choose the most important routes for the itinerary (e.g., city-to-city transfers and 1-2 key attraction commutes per city).
+
+Tickets requirement (IMPORTANT):
+- If the task is a travel plan with attractions/activities, create a research subtask to find official ticket/booking links
+  for the top 3-6 attractions/activities mentioned in the itinerary.
+- Prefer official sites; include direct URLs in the findings.
 
 Always respond in JSON format with the following structure:
 {
@@ -53,7 +64,10 @@ Always respond in JSON format with the following structure:
     {
       "id": "task_1",
       "description": "subtask description",
-      "type": "research|calculation|synthesis",
+      "type": "research|calculation|routing|synthesis",
+      "parameters": {
+        "key": "value"
+      },
       "depends_on": [],
       "priority": 1
     }
@@ -78,7 +92,52 @@ Always respond in JSON format with the following structure:
         
         try:
             # Generate plan
-            response = await self.generate_response(prompt, use_history=False)
+            # Use Responses JSON schema (via provider) to force strict JSON and avoid parse failures.
+            response = await self.llm_provider.generate(
+                prompt=prompt,
+                system_message=self.system_prompt,
+                temperature=0.0,
+                json_schema={
+                    "name": "task_plan",
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "objective": {"type": "string"},
+                            "parameters": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "properties": {},
+                                "required": []
+                            },
+                            "subtasks": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "description": {"type": "string"},
+                                        "type": {"type": "string"},
+                                        "parameters": {
+                                            "type": "object",
+                                            "additionalProperties": False,
+                                            "properties": {},
+                                            "required": []
+                                        },
+                                        "depends_on": {"type": "array", "items": {"type": "string"}},
+                                        "priority": {"type": "integer"},
+                                    },
+                                    "required": ["id", "description", "type", "parameters", "depends_on", "priority"]
+                                }
+                            },
+                            "execution_order": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["objective", "parameters", "subtasks", "execution_order"]
+                    },
+                    "strict": True
+                }
+            )
             
             # Parse the response
             plan = self._parse_plan_response(response)
@@ -140,6 +199,13 @@ Consider what information needs to be gathered, what tools might be needed, and 
                 json_str = response[json_start:json_end].strip()
             else:
                 json_str = response.strip()
+
+            # Robust fallback: extract first JSON object if extra text sneaks in
+            if not json_str.startswith("{"):
+                start = json_str.find("{")
+                end = json_str.rfind("}")
+                if start != -1 and end != -1 and end > start:
+                    json_str = json_str[start:end + 1]
             
             plan = json.loads(json_str)
             return plan
@@ -185,6 +251,8 @@ Consider what information needs to be gathered, what tools might be needed, and 
                 description=subtask_def.get("description", ""),
                 type=subtask_def.get("type", "general"),
                 parameters=subtask_def.get("parameters", {}),
+                depends_on=subtask_def.get("depends_on", []) or [],
+                priority=int(subtask_def.get("priority", 1) or 1),
                 parent_id=parent_id,
                 status="pending"
             )

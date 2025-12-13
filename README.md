@@ -49,6 +49,32 @@ Web界面版本：
 streamlit run src/app.py
 ```
 
+## ✨ 现代化 UI（Next.js + Tailwind）
+
+除了 Streamlit，这个项目还提供一个更现代、更美观的前端（保留现有页面信息结构：流式输出/进度条/地图/导出/各类 tabs）。
+
+### 1）启动后端 API（FastAPI + WebSocket streaming）
+
+```bash
+source venv/bin/activate
+python -m src.web.run_api
+```
+
+后端默认地址：`http://localhost:8000`
+
+### 2）启动前端（Next.js）
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+前端默认地址：`http://localhost:3000`
+
+> 如需改后端地址：在 `frontend` 下创建 `.env.local`，设置
+> `NEXT_PUBLIC_API_BASE=http://localhost:8000`
+
 ## 📖 使用示例
 
 ### 示例1：规划旅行

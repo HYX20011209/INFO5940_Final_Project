@@ -11,18 +11,22 @@ from ..utils import settings, get_logger
 
 logger = get_logger(__name__)
 
+_UNSET = object()
+
 
 class WeatherTool(BaseTool):
     """Tool for querying weather information using OpenWeatherMap API."""
     
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] | object = _UNSET):
         """
         Initialize weather tool.
         
         Args:
             api_key: OpenWeatherMap API key (defaults to settings)
         """
-        self.api_key = api_key or settings.openweather_api_key
+        # If api_key is omitted, fall back to settings.
+        # If api_key is explicitly None, force mock behavior.
+        self.api_key = settings.openweather_api_key if api_key is _UNSET else api_key
         self.base_url = "https://api.openweathermap.org/data/2.5"
     
     @property

@@ -6,6 +6,7 @@ from typing import List, Dict, Any, Optional
 from pathlib import Path
 import chromadb
 from chromadb.config import Settings as ChromaSettings
+from chromadb.utils import embedding_functions
 
 from ..utils import get_logger, settings
 
@@ -29,6 +30,11 @@ class VectorStore:
         """
         self.collection_name = collection_name
         self.persist_directory = persist_directory or settings.get_chroma_path()
+
+        # Embedding function (local, no external API required)
+        self.embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
+            model_name=settings.embedding_model
+        )
         
         # Initialize ChromaDB client
         self.client = chromadb.Client(
@@ -41,6 +47,7 @@ class VectorStore:
         # Get or create collection
         self.collection = self.client.get_or_create_collection(
             name=collection_name,
+            embedding_function=self.embedding_fn,
             metadata={"description": "Multi-agent task planner knowledge base"}
         )
         

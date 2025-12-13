@@ -25,7 +25,8 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(..., description="OpenAI API key")
     openai_model: str = Field(default="gpt-4", description="OpenAI model name")
     openai_temperature: float = Field(default=0.7, ge=0.0, le=1.0)
-    openai_max_tokens: int = Field(default=2000, ge=100, le=4096)
+    # For Responses API + newer models, output can exceed 4096 tokens; keep a higher, configurable cap.
+    openai_max_tokens: int = Field(default=8000, ge=100, le=20000)
     
     # Optional alternative providers
     anthropic_api_key: Optional[str] = None

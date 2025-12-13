@@ -55,6 +55,8 @@ class Task:
     description: str = ""
     type: str = "general"
     parameters: Dict[str, Any] = field(default_factory=dict)
+    depends_on: List[str] = field(default_factory=list)
+    priority: int = 1
     status: str = "pending"  # pending, in_progress, completed, failed
     result: Optional[Dict[str, Any]] = None
     assigned_to: Optional[str] = None
@@ -69,6 +71,8 @@ class Task:
             "description": self.description,
             "type": self.type,
             "parameters": self.parameters,
+            "depends_on": self.depends_on,
+            "priority": self.priority,
             "status": self.status,
             "result": self.result,
             "assigned_to": self.assigned_to,

@@ -3,7 +3,7 @@ Base LLM Provider interface.
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, AsyncIterator
 
 
 class BaseLLMProvider(ABC):
@@ -63,6 +63,21 @@ class BaseLLMProvider(ABC):
             Dict containing response and any tool calls
         """
         pass
+
+    async def generate_stream(
+        self,
+        prompt: str,
+        system_message: Optional[str] = None,
+        history: Optional[List[Dict[str, str]]] = None,
+        **kwargs
+    ) -> AsyncIterator[str]:
+        """
+        Optional: stream tokens/deltas from the LLM.
+
+        Providers that don't support streaming can just yield the full text once.
+        """
+        text = await self.generate(prompt=prompt, system_message=system_message, history=history, **kwargs)
+        yield text
     
     def format_messages(
         self,

@@ -3,12 +3,13 @@ Synthesizer Agent - Responsible for integrating results and generating final out
 """
 
 import json
-from typing import Dict, Any, List
+import re
+from typing import Dict, Any, List, Optional, Callable, Tuple
 from datetime import datetime
 
 from .base import BaseAgent, AgentRole, Task
 from ..llm import BaseLLMProvider
-from ..utils import get_logger
+from ..utils import get_logger, settings
 
 logger = get_logger(__name__)
 
@@ -62,11 +63,17 @@ When synthesizing results, you should:
             # Extract collected data
             collected_data = task.parameters.get("collected_data", [])
             original_objective = task.parameters.get("objective", task.description)
+            revision_feedback = task.parameters.get("revision_feedback")
+            stream_callback = task.parameters.get("stream_callback")
+            stream_reset_callback = task.parameters.get("stream_reset_callback")
             
             # Generate synthesized output
             result = await self._synthesize_output(
                 objective=original_objective,
-                data=collected_data
+                data=collected_data,
+                revision_feedback=revision_feedback,
+                stream_callback=stream_callback,
+                stream_reset_callback=stream_reset_callback
             )
             
             self.log_task_complete(task)
@@ -82,7 +89,10 @@ When synthesizing results, you should:
     async def _synthesize_output(
         self,
         objective: str,
-        data: List[Dict[str, Any]]
+        data: List[Dict[str, Any]],
+        revision_feedback: Any = None,
+        stream_callback: Optional[Callable[[str], None]] = None,
+        stream_reset_callback: Optional[Callable[[], None]] = None
     ) -> Dict[str, Any]:
         """
         Synthesize collected data into final output.
@@ -95,10 +105,44 @@ When synthesizing results, you should:
             Synthesized result
         """
         # Build synthesis prompt
-        prompt = self._build_synthesis_prompt(objective, data)
+        prompt = self._build_synthesis_prompt(objective, data, revision_feedback=revision_feedback)
+
+        max_tokens = int(getattr(settings, "openai_max_tokens", 8000) or 8000)
         
-        # Generate synthesis
-        synthesis = await self.generate_response(prompt, use_history=False)
+        # Generate synthesis (stream if callback provided)
+        if stream_callback:
+            if stream_reset_callback:
+                try:
+                    stream_reset_callback()
+                except Exception:
+                    pass
+
+            chunks: List[str] = []
+            async for delta in self.llm_provider.generate_stream(
+                prompt=prompt,
+                system_message=self.system_prompt,
+                max_tokens=max_tokens,
+            ):
+                chunks.append(delta)
+                try:
+                    stream_callback(delta)
+                except Exception:
+                    pass
+            synthesis = "".join(chunks)
+        else:
+            synthesis = await self.llm_provider.generate(
+                prompt=prompt,
+                system_message=self.system_prompt,
+                max_tokens=max_tokens,
+            )
+
+        # If output appears truncated/incomplete (common for multi-day itineraries), auto-continue.
+        synthesis = await self._auto_continue_if_needed(
+            objective=objective,
+            synthesis=synthesis,
+            stream_callback=stream_callback,
+            max_tokens=max_tokens,
+        )
         
         # Extract sources
         sources = self._extract_sources(data)
@@ -114,15 +158,117 @@ When synthesizing results, you should:
             "sources": sources,
             "timestamp": datetime.now().isoformat()
         }
+
+    def _infer_trip_days(self, objective: str) -> Optional[int]:
+        m = re.search(r"(\d+)\s*-\s*day|\b(\d+)\s*day", (objective or "").lower())
+        if not m:
+            return None
+        for g in m.groups():
+            if g and g.isdigit():
+                try:
+                    return int(g)
+                except Exception:
+                    return None
+        return None
+
+    def _looks_truncated(self, text: str) -> bool:
+        if not text:
+            return False
+        t = text.strip()
+        # Common truncation artifacts observed in your runs
+        if t.endswith("If you") or t.endswith("If you...") or t.endswith("https://www") or t.endswith("https://"):
+            return True
+        # dangling markdown link
+        if re.search(r"\[([^\]]+)\]\(https?://[^\)]*$", t):
+            return True
+        return False
+
+    def _missing_last_day(self, text: str, days: int) -> bool:
+        if not text or not days:
+            return False
+        # Look for Day N header
+        pat = re.compile(rf"\bday\s*{days}\b", re.IGNORECASE)
+        return pat.search(text) is None
+
+    async def _auto_continue_if_needed(
+        self,
+        objective: str,
+        synthesis: str,
+        stream_callback: Optional[Callable[[str], None]],
+        max_tokens: int,
+    ) -> str:
+        days = self._infer_trip_days(objective) or 0
+        need = False
+        if days >= 4 and self._missing_last_day(synthesis, days):
+            need = True
+        if self._looks_truncated(synthesis):
+            need = True
+        if not need:
+            return synthesis
+
+        # Continue up to 2 times to avoid infinite loops.
+        out = synthesis
+        for _ in range(2):
+            days = self._infer_trip_days(objective) or days
+            if days and not self._missing_last_day(out, days) and not self._looks_truncated(out):
+                break
+
+            tail = out[-1500:]
+            cont_prompt = f"""Continue the answer EXACTLY where it left off.
+
+Objective:
+{objective}
+
+Last part of your previous output (for continuity):
+{tail}
+
+Rules:
+- Do NOT repeat content already written.
+- Finish all remaining itinerary days up to Day {days if days else 'N'} (if applicable).
+- Do NOT leave placeholders or unfinished sentences.
+- Keep the same markdown style and include booking links inline where relevant.
+"""
+            if stream_callback:
+                chunks: List[str] = []
+                async for delta in self.llm_provider.generate_stream(
+                    prompt=cont_prompt,
+                    system_message=self.system_prompt,
+                    max_tokens=max_tokens,
+                ):
+                    chunks.append(delta)
+                    try:
+                        stream_callback(delta)
+                    except Exception:
+                        pass
+                more = "".join(chunks)
+            else:
+                more = await self.llm_provider.generate(
+                    prompt=cont_prompt,
+                    system_message=self.system_prompt,
+                    max_tokens=max_tokens,
+                )
+            if not more.strip():
+                break
+            out = (out.rstrip() + "\n" + more.lstrip())
+
+        return out
     
     def _build_synthesis_prompt(
         self,
         objective: str,
-        data: List[Dict[str, Any]]
+        data: List[Dict[str, Any]],
+        revision_feedback: Any = None
     ) -> str:
         """Build the synthesis prompt."""
         # Format the collected data
         data_text = self._format_data_for_prompt(data)
+
+        revision_text = ""
+        if revision_feedback:
+            try:
+                revision_text = "\n\nREVISION FEEDBACK (from Critic):\n" + json.dumps(revision_feedback, indent=2)
+            except Exception:
+                revision_text = f"\n\nREVISION FEEDBACK (from Critic):\n{revision_feedback}"
         
         prompt = f"""Please synthesize the following information into a comprehensive, well-structured response:
 
@@ -131,13 +277,24 @@ OBJECTIVE:
 
 COLLECTED DATA:
 {data_text}
+{revision_text}
 
 Create a complete, actionable response that:
 1. Directly addresses the objective
 2. Integrates all relevant information
 3. Is well-organized and easy to read
-4. Includes specific details (dates, numbers, names, etc.)
+4. Includes specific details (dates, numbers, names, addresses, prices) when available
 5. Cites sources appropriately
+
+If this is a travel itinerary:
+- For each attraction/activity that likely requires advance booking, include a booking URL INLINE in the relevant section
+  (prefer official sites). Use markdown links like: (Tickets: [Official site](https://...)).
+- Do not move all ticket links into a separate section; keep them next to the related attraction/activity.
+
+Important quality constraints:
+- Avoid placeholders like "[Provide estimated cost]". If exact numbers are unavailable, provide reasonable ranges and clearly state assumptions.
+- Prefer tool/RAG-derived facts over generic statements.
+- If information is uncertain, label it as an estimate and suggest how to verify.
 
 Format your response with clear sections and use markdown formatting (headers, bullet points, tables) where appropriate."""
         
